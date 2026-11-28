@@ -26,6 +26,7 @@ import {
   updateCatalanProgressWithAttempt,
 } from "./CatalanPracticeApp";
 import type { CatalanCard, CatalanDeck } from "./CatalanPracticeApp";
+import { CATALAN_WORD_MEMORIZER_TITLE, CatalanWordMemorizer } from "./CatalanWordMemorizer";
 import { PhilosophyPracticeApp } from "./PhilosophyPracticeApp";
 import { PhysicsRevisionApp } from "./PhysicsRevisionApp";
 import { PHILOSOPHY_CARDS, type PhilosophyCard } from "./philosophyData";
@@ -83,6 +84,7 @@ import {
   saveStorageState,
   seAccuracy,
   seLearningProfile,
+  shuffleList,
 } from "./logic";
 import {
   sanitizeUploadedDerivativeItem,
@@ -140,7 +142,7 @@ import type {
   SummaryRow,
 } from "./types";
 
-type SectionName = "se" | "perifrasis" | "morfologia" | "sintaxis" | "derivative" | "catalan" | "philosophy" | "presentations" | "physics";
+type SectionName = "se" | "perifrasis" | "morfologia" | "sintaxis" | "derivative" | "catalan" | "memorizer" | "philosophy" | "presentations" | "physics";
 type PageName = "practice" | "history" | "settings" | "storage";
 type SectionPageName = Exclude<PageName, "settings" | "storage">;
 
@@ -148,7 +150,8 @@ interface SectionMeta {
   theme?: "light" | "dark";
 }
 
-const SECTION_ORDER: SectionName[] = ["se", "perifrasis", "morfologia", "sintaxis", "derivative", "catalan", "philosophy", "presentations", "physics"];
+const SECTION_ORDER: SectionName[] = ["se", "perifrasis", "morfologia", "sintaxis", "derivative", "catalan", "memorizer", "philosophy", "presentations", "physics"];
+const MEMORIZER_HASH = "#catalan-word-memorizer";
 
 const SECTION_PAGE_ORDER: SectionPageName[] = ["practice", "history"];
 
@@ -162,6 +165,7 @@ const SECTION_META: Record<SectionName, SectionMeta> = {
   sintaxis: {},
   derivative: {},
   catalan: {},
+  memorizer: {},
   philosophy: {},
   physics: {},
 };
@@ -798,17 +802,6 @@ function GeminiKeyPanel({
   );
 }
 
-function shuffleList<T>(items: T[]): T[] {
-  const next = [...items];
-  for (let index = next.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(Math.random() * (index + 1));
-    const current = next[index];
-    next[index] = next[swapIndex];
-    next[swapIndex] = current;
-  }
-  return next;
-}
-
 function orderSeCoverageValues(
   values: readonly string[],
   recentLabels: Array<{ value: string }>,
@@ -875,6 +868,7 @@ function globalPageLabel(page: GlobalPageName, uiText: UiText): string {
 }
 
 function sectionLabel(section: SectionName | DailyChallengeSection, uiText: UiText): string {
+  if (section === "memorizer") return CATALAN_WORD_MEMORIZER_TITLE;
   if (section === "presentations") return "Catalan presentations";
   if (section === "physics") return "Physics revision";
   if (section === "se") {
@@ -2664,13 +2658,14 @@ function GlobalSettingsPage({
 
 export function NetlifyPracticeApp() {
   const [storageState, setStorageState] = useState<StorageState>(() => loadStorageState());
-  const [builtInCatalanDecks, setBuiltInCatalanDecks] = useState<CatalanDeck[]>([]);
+  const [builtInCatalanDecks, setBuiltInCatalanDecks] = useState<CatalanDeck[] | null>(null);
   const [importedCatalanDecks, setImportedCatalanDecks] = useState<CatalanDeck[]>(() => loadImportedCatalanDecks());
   const refreshImportedBackup = () => {
     setStorageState(loadStorageState());
     setImportedCatalanDecks(loadImportedCatalanDecks());
   };
   const [activeSection, setActiveSection] = useState<SectionName>(() => {
+    if (window.location.hash === MEMORIZER_HASH) return "memorizer";
     if (window.location.hash === "#catalan-presentations") return "presentations";
     if (window.location.hash === "#physics-revision") return "physics";
     return "se";
@@ -2696,6 +2691,16 @@ export function NetlifyPracticeApp() {
   useEffect(() => {
     if (window.matchMedia("(max-width: 1012px)").matches) {
       window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, [activeSection, globalPage]);
+
+  useEffect(() => {
+    const onMemorizer = !globalPage && activeSection === "memorizer";
+    const location = window.location;
+    if (onMemorizer && location.hash !== MEMORIZER_HASH) {
+      window.history.replaceState(window.history.state, "", MEMORIZER_HASH);
+    } else if (!onMemorizer && location.hash === MEMORIZER_HASH) {
+      window.history.replaceState(window.history.state, "", location.pathname + location.search);
     }
   }, [activeSection, globalPage]);
 
@@ -2862,7 +2867,7 @@ export function NetlifyPracticeApp() {
               ? derivativePage
               : "practice";
   const activeSectionMeta = SECTION_META[activeSection];
-  const catalanDecks = useMemo(() => [...builtInCatalanDecks, ...importedCatalanDecks], [builtInCatalanDecks, importedCatalanDecks]);
+  const catalanDecks = useMemo(() => [...(builtInCatalanDecks ?? []), ...importedCatalanDecks], [builtInCatalanDecks, importedCatalanDecks]);
   const pageTitle = globalPage
     ? globalPageLabel(globalPage, uiText)
     : sectionLabel(activeSection, uiText);
@@ -2965,7 +2970,7 @@ export function NetlifyPracticeApp() {
           <section className={cx("hero-banner", !globalPage && activeSectionMeta.theme === "dark" && "hero-banner--dark")}>
             <div className="hero-banner__copy">
               <h1>{pageTitle}</h1>
-              {!globalPage && activeSection !== "catalan" && activeSection !== "philosophy" && activeSection !== "presentations" && activeSection !== "physics" ? (
+              {!globalPage && activeSection !== "catalan" && activeSection !== "memorizer" && activeSection !== "philosophy" && activeSection !== "presentations" && activeSection !== "physics" ? (
                 <div className="cta-links">
                   {SECTION_PAGE_ORDER.map((pageKey) => (
                     <PageAction
@@ -3085,6 +3090,7 @@ export function NetlifyPracticeApp() {
               </div>
             <CatalanPresentations active={!globalPage && activeSection === "presentations"} />
             <PhysicsRevisionApp active={!globalPage && activeSection === "physics"} />
+            {!globalPage && activeSection === "memorizer" ? <CatalanWordMemorizer decks={builtInCatalanDecks} /> : null}
           </main>
         </section>
       </div>
