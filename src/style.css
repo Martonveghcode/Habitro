@@ -1621,6 +1621,16 @@ body:has(.word-focus[open]) :is(.globalnav, .hero-banner, .site-credit, .word-me
   text-align: center;
 }
 
+.catalan-study-focus__keyboard-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+}
+
 .catalan-study-focus__letter {
   display: inline;
   padding: 0;
@@ -1649,6 +1659,13 @@ body:has(.word-focus[open]) :is(.globalnav, .hero-banner, .site-credit, .word-me
   grid-row: 3;
   align-self: start;
   margin-top: var(--space-4);
+}
+
+.catalan-study-focus__placement {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--fg-muted);
+  text-align: center;
 }
 
 .catalan-study-focus__answer input {

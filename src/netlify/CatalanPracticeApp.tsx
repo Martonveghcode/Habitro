@@ -796,18 +796,22 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
   const [answerDraft, setAnswerDraft] = useState("");
   const [selectedLetter, setSelectedLetter] = useState<number | null>(null);
   const [letterEdits, setLetterEdits] = useState<Record<number, string>>({});
+  const [placement, setPlacement] = useState<{ letter: string; position: number } | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const wordRef = useRef<HTMLHeadingElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const keyboardInputRef = useRef<HTMLInputElement>(null);
+  const keyboardComposing = useRef(false);
   const card = cards[index];
   const accent = isCatalanAccentCard(card);
   const baseWord = accent ? catalanAccentBaseWord(card) : "";
   const baseLetters = chars(baseWord);
   const letters = baseLetters.map((letter, position) => letterEdits[position] || letter);
   const hasLetterEdits = Object.values(letterEdits).some(Boolean);
-  const canAnswerWithoutAccent = accent && selectedLetter === null && !hasLetterEdits;
+  const keyboardReady = accent && !feedback && selectedLetter === null;
+  const canAnswerWithoutAccent = keyboardReady && !placement && !hasLetterEdits;
   const canCheck = accent
-    ? selectedLetter === null || Boolean(letterEdits[selectedLetter])
+    ? !placement && (selectedLetter === null || Boolean(letterEdits[selectedLetter]))
     : Boolean(answerDraft.trim());
   const questionWord = answerMode === "Full"
     ? answerDraft.trim() || displayCatalanMaskedWord(card.masked)
@@ -820,13 +824,36 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
   }, []);
 
   useLayoutEffect(() => {
-    if (!feedback && (accent ? selectedLetter !== null : !window.matchMedia("(pointer: coarse)").matches)) {
+    if (keyboardReady) {
+      keyboardInputRef.current?.focus({ preventScroll: true });
+    } else if (!feedback && (accent || !window.matchMedia("(pointer: coarse)").matches)) {
       inputRef.current?.focus({ preventScroll: true });
       inputRef.current?.select();
     } else {
       wordRef.current?.focus({ preventScroll: true });
     }
-  }, [index, feedback, accent, selectedLetter]);
+  }, [index, feedback, accent, selectedLetter, keyboardReady]);
+
+  const matchingPositions = (letter: string) => {
+    const base = stripDiacritics(letter).toLocaleLowerCase("ca");
+    return baseLetters.flatMap((character, position) => character.toLocaleLowerCase("ca") === base ? [position] : []);
+  };
+
+  const preparePlacement = (value: string) => {
+    const letter = value.normalize("NFC");
+    if (!/^\p{L}$/u.test(letter)) return;
+    const positions = matchingPositions(letter);
+    if (positions.length) {
+      setPlacement((current) => ({
+        letter,
+        position: current && positions.includes(current.position) ? current.position : positions[0],
+      }));
+    }
+  };
+
+  const placementLetter = placement && (baseLetters[placement.position] === baseLetters[placement.position].toLocaleUpperCase("ca")
+    ? placement.letter.toLocaleUpperCase("ca")
+    : placement.letter.toLocaleLowerCase("ca"));
 
   const end = (completed: boolean, recordedReviews = reviews) => {
     const words = Object.values(recordedReviews);
@@ -845,6 +872,8 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
     setAnswerDraft("");
     setSelectedLetter(null);
     setLetterEdits({});
+    setPlacement(null);
+    keyboardComposing.current = false;
   };
 
   const move = (nextIndex: number, recordedReviews = reviews) => {
@@ -900,46 +929,93 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
       ref={dialogRef}
       onCancel={(event) => {
         event.preventDefault();
-        end(false);
+        if (keyboardComposing.current) return;
+        if (placement) setPlacement(null);
+        else end(false);
       }}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-        const input = event.target instanceof HTMLInputElement ? event.target : null;
-        if (event.key === "Backspace" && !input?.value) {
+        if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || keyboardComposing.current || event.altKey || event.ctrlKey || event.metaKey) return;
+        const input = event.target === inputRef.current ? inputRef.current : null;
+        const button = event.target instanceof HTMLButtonElement ? event.target : null;
+        const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+        if (placement && (horizontal || event.key === "Backspace" || (!button && (event.key === "Enter" || event.key === " ")))) {
+          event.preventDefault();
+          if (horizontal) {
+            const positions = matchingPositions(placement.letter);
+            const direction = event.key === "ArrowRight" ? 1 : -1;
+            const next = (positions.indexOf(placement.position) + direction + positions.length) % positions.length;
+            setPlacement({ ...placement, position: positions[next] });
+          } else if (event.key === "Enter" && placementLetter) {
+            setLetterEdits((current) => ({ ...current, [placement.position]: placementLetter }));
+            setPlacement(null);
+          } else if (event.key === "Backspace") {
+            setPlacement(null);
+          }
+        } else if (event.key === "Backspace" && !input?.value) {
           event.preventDefault();
           if (feedback && !feedback.correct) resetWord();
           else move(index - 1);
+        } else if (accent && !feedback && event.key === " " && (!button || button.type === "submit")) {
+          event.preventDefault();
+          check(canAnswerWithoutAccent);
+        } else if (input) {
           return;
-        }
-        if (input) return;
-        const button = event.target instanceof HTMLButtonElement ? event.target : null;
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        } else if (horizontal) {
           event.preventDefault();
           move(index + (event.key === "ArrowRight" ? 1 : -1));
         } else if (feedback && (event.key === " " || event.key === "Enter") && !button) {
           event.preventDefault();
           move(index + 1);
-        } else if (!feedback && canAnswerWithoutAccent && event.key === " " && (!button || button.type === "submit")) {
+        } else if (keyboardReady && event.target !== keyboardInputRef.current && /^\p{L}$/u.test(event.key)) {
           event.preventDefault();
-          check(true);
+          keyboardInputRef.current?.focus({ preventScroll: true });
+          preparePlacement(event.key);
         }
       }}
     >
       <button className="ghost-btn catalan-study-focus__end" type="button" onClick={() => end(false)}>End session</button>
       <div className="word-focus__stage">
         {!accent ? <p className="catalan-study-focus__context" lang="ca">{displayCatalanPrompt(card)}</p> : null}
+        {keyboardReady ? (
+          <input
+            aria-label="Type a letter to place it in the word"
+            autoCapitalize="none"
+            autoComplete="off"
+            autoCorrect="off"
+            className="catalan-study-focus__keyboard-input"
+            inputMode="none"
+            lang="ca"
+            onChange={(event) => {
+              if (keyboardComposing.current) return;
+              preparePlacement(event.currentTarget.value);
+              event.currentTarget.value = "";
+            }}
+            onCompositionStart={() => { keyboardComposing.current = true; }}
+            onCompositionEnd={(event) => {
+              keyboardComposing.current = false;
+              preparePlacement(event.data);
+              event.currentTarget.value = "";
+            }}
+            ref={keyboardInputRef}
+            spellCheck={false}
+            tabIndex={-1}
+          />
+        ) : null}
         <h1 className="word-focus__word" lang="ca" ref={wordRef} tabIndex={-1}>
           {feedback ? feedback.spelling : !accent ? questionWord : letters.map((letter, position) => (
             /\p{L}/u.test(baseLetters[position]) ? (
               <button
-                aria-label={`Edit letter ${letter}, position ${position + 1}`}
-                aria-pressed={selectedLetter === position}
+                aria-label={`Edit letter ${placement?.position === position ? placementLetter : letter}, position ${position + 1}`}
+                aria-pressed={selectedLetter === position || placement?.position === position}
                 className="catalan-study-focus__letter"
                 key={position}
                 type="button"
-                onClick={() => setSelectedLetter((current) => current === position ? null : position)}
+                onClick={() => {
+                  setPlacement(null);
+                  setSelectedLetter((current) => current === position ? null : position);
+                }}
               >
-                {letter}
+                {placement?.position === position ? placementLetter : letter}
               </button>
             ) : letter
           ))}
@@ -978,12 +1054,17 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
                   value={selectedLetter === null ? answerDraft : letterEdits[selectedLetter] || ""}
                 />
               ) : null}
-              <button aria-keyshortcuts={canAnswerWithoutAccent ? "Space" : undefined} className="ghost-btn" disabled={!canCheck} type="submit">
+              <button aria-keyshortcuts={accent ? "Space" : undefined} className="ghost-btn" disabled={!canCheck} type="submit">
                 {canAnswerWithoutAccent ? "No accent needed" : "Check"}
               </button>
               <button className="ghost-btn" type="button" onClick={() => move(index + 1)}>Skip</button>
             </form>
           )}
+          {placement ? (
+            <p className="catalan-study-focus__placement" role="status">
+              <span lang="ca">{placementLetter}</span> at position {placement.position + 1} · ← / → to move · Enter to place
+            </p>
+          ) : null}
         </div>
       </div>
     </dialog>
@@ -1326,6 +1407,9 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                 <div className="catalan-progress-row">{sessionResult.reviewed} of {sessionResult.total} words reviewed</div>
                 <progress className="catalan-progress" aria-label="Words reviewed" max={sessionResult.total} value={sessionResult.reviewed} />
               </>
+            ) : null}
+            {selectedCards.some(isCatalanAccentCard) ? (
+              <p className="muted-line">Type an accented letter, use ← or → to choose its position, and press Enter to place it. Press Space to check.</p>
             ) : null}
             <button className="primary-btn catalan-start-btn" disabled={!selectedCards.length} type="button" onClick={() => startSession()}>
               {sessionResult ? "Start another session" : "Start session"}
