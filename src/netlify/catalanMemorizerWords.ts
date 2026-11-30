@@ -138,8 +138,9 @@ function cardMistakes(card: CatalanCard, spelling: string, masked: string): stri
   });
 }
 
-export function getMemorizerWords(decks: CatalanDeck[]): MemorizerWord[] {
+export function getMemorizerWords(decks: CatalanDeck[], deckName?: string): MemorizerWord[] {
   const entries = new Map<string, { spelling: string; mistakes: Set<string> }>();
+  const knownSpellings = new Set<string>();
   for (const deck of decks) {
     if (deck.source !== "built-in") continue;
     for (const card of deck.cards) {
@@ -148,6 +149,8 @@ export function getMemorizerWords(decks: CatalanDeck[]): MemorizerWord[] {
       const start = deck.name.startsWith("Classe 12 ") ? masked.indexOf("_") : 0;
       const spelling = answer.slice(Math.max(0, start)).normalize("NFC").replace(/'/g, "’");
       const key = spellingKey(spelling);
+      knownSpellings.add(key);
+      if (deckName !== undefined && deck.name !== deckName) continue;
       const entry = entries.get(key) ?? { spelling, mistakes: new Set<string>() };
       for (const mistake of cardMistakes(card, spelling, masked)) {
         entry.mistakes.add(matchCapitalization(mistake, entry.spelling));
@@ -160,7 +163,7 @@ export function getMemorizerWords(decks: CatalanDeck[]): MemorizerWord[] {
     spelling,
     mistakes: Array.from(mistakes).filter((mistake) => {
       const key = spellingKey(mistake);
-      return !entries.has(key) && !VALID_ALTERNATIVES.has(key);
+      return !knownSpellings.has(key) && !VALID_ALTERNATIVES.has(key);
     }),
   }));
 }

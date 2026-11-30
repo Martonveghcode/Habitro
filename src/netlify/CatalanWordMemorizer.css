@@ -57,6 +57,7 @@
   gap: var(--space-3);
 }
 
+.word-memorizer__setup select,
 .word-memorizer__fields input,
 .word-memorizer__start .primary-btn {
   min-height: 42px;

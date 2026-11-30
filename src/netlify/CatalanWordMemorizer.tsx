@@ -105,7 +105,8 @@ function WordSession({ session, onEnd }: { session: Session; onEnd: (completed: 
 }
 
 export function CatalanWordMemorizer({ decks }: { decks: CatalanDeck[] | null }) {
-  const words = useMemo(() => decks && getMemorizerWords(decks), [decks]);
+  const [deckName, setDeckName] = useState("");
+  const words = useMemo(() => decks && getMemorizerWords(decks, deckName || undefined), [decks, deckName]);
   const [mode, setMode] = useState<Mode>("visual");
   const [pacing, setPacing] = useState<Pacing>("manual");
   const [wordCount, setWordCount] = useState(100);
@@ -116,6 +117,14 @@ export function CatalanWordMemorizer({ decks }: { decks: CatalanDeck[] | null })
   const available = words?.length ?? 0;
   const count = available ? Math.min(wordCount, available) : wordCount;
   const automatic = mode === "visual" && pacing === "automatic";
+  const entryCount = `${available} ${available === 1 ? "entry" : "entries"}`;
+  const status = words === null
+    ? "Loading the Catalan decks…"
+    : !decks?.length
+      ? "The Catalan decks could not be loaded. Refresh to try again."
+      : completed
+        ? "Session complete."
+        : deckName ? `${entryCount} in this deck` : `${entryCount} across ${decks.length} decks`;
 
   const end = useCallback((finished: boolean) => {
     setSession(null);
@@ -142,6 +151,20 @@ export function CatalanWordMemorizer({ decks }: { decks: CatalanDeck[] | null })
   return (
     <section className="word-memorizer" lang="en">
       <form className="word-memorizer__setup" onSubmit={start}>
+        <label className="field">
+          <span>Deck</span>
+          <select
+            disabled={!decks?.length}
+            value={deckName}
+            onChange={(event) => {
+              setDeckName(event.target.value);
+              setCompleted(false);
+            }}
+          >
+            <option value="">All decks</option>
+            {decks?.map(({ name }) => <option key={name} value={name} lang="ca">{name}</option>)}
+          </select>
+        </label>
         <fieldset className="word-memorizer__choices">
           <legend>Mode</legend>
           <label><input type="radio" name="memorizer-mode" checked={mode === "visual"} onChange={() => setMode("visual")} />Visual memory</label>
@@ -169,7 +192,7 @@ export function CatalanWordMemorizer({ decks }: { decks: CatalanDeck[] | null })
         <div className="word-memorizer__start">
           <button className="primary-btn" disabled={!available} ref={startRef} type="submit">Start session</button>
           <p className="word-memorizer__status" role="status">
-            {words === null ? "Loading the Catalan decks…" : !available ? "The Catalan decks could not be loaded. Refresh to try again." : completed ? "Session complete." : `${available} entries across ${decks?.length} decks`}
+            {status}
           </p>
         </div>
         <p className="word-memorizer__hint">
