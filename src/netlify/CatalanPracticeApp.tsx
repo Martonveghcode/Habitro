@@ -119,6 +119,7 @@ const BUILT_IN_DECKS: DeckManifestItem[] = [
 ];
 
 const ACCENT_DECK_NAME = BUILT_IN_DECKS[0]?.name ?? "";
+const ACCENT_SENTENCE_WORD = "{{word}}";
 const HARD_WORD_RECOVERY_STREAK = 2;
 
 const PROMPT_TEMPLATE = `You will receive a Catalan presentation, slide export, or pasted lesson text that contains fill-in-the-gap vocabulary exercises and an answer key.
@@ -483,11 +484,21 @@ export async function loadBuiltInCatalanDecks(): Promise<CatalanDeck[]> {
       if (!response.ok) {
         throw new Error(`Could not load ${deck.fileName}.`);
       }
-      const text = await response.text();
+      const cards = canonicalizeCatalanCards(await response.text(), deck.name);
+      if (deck.name === ACCENT_DECK_NAME) {
+        const sentencesByAnswer = new Map(cards
+          .filter((card) => card.prompt.includes(ACCENT_SENTENCE_WORD))
+          .map((card) => [normalizeCatalanAnswer(card.answer), card.prompt]));
+        // Reuse the same sentence in other sections without changing the card's progress ID.
+        for (const card of cards) {
+          const sentence = sentencesByAnswer.get(normalizeCatalanAnswer(card.answer));
+          if (sentence) card.prompt = sentence;
+        }
+      }
       return {
         name: deck.name,
         source: "built-in" as const,
-        cards: canonicalizeCatalanCards(text, deck.name),
+        cards,
       };
     }),
   );
@@ -626,6 +637,15 @@ export function catalanAccentBaseWord(card: CatalanCard): string {
   return stripDiacritics(card.answer || card.masked).replace(/[_?*]+/g, "");
 }
 
+function accentSentenceParts(card: CatalanCard) {
+  const wordIndex = card.prompt.indexOf(ACCENT_SENTENCE_WORD);
+  if (wordIndex === -1 || !isCatalanAccentCard(card)) return null;
+  return {
+    before: card.prompt.slice(0, wordIndex),
+    after: card.prompt.slice(wordIndex + ACCENT_SENTENCE_WORD.length),
+  };
+}
+
 function accentTargets(card: CatalanCard): Array<{ index: number; value: string }> {
   const answerChars = chars(card.answer);
   return gapIndices(card)
@@ -681,7 +701,11 @@ export function previewCatalanMaskedWord(masked: string, userText: string): stri
 export function displayCatalanPrompt(card: CatalanCard): string {
   const question = card.prompt || card.section || "";
   if (isCatalanAccentCard(card)) {
-    return question.replaceAll(card.masked, catalanAccentBaseWord(card)).replace(/[_?*]+/g, "");
+    const baseWord = catalanAccentBaseWord(card);
+    const sentence = accentSentenceParts(card);
+    return sentence
+      ? `${sentence.before}${baseWord}${sentence.after}`
+      : question.replaceAll(card.masked, baseWord).replace(/[_?*]+/g, "");
   }
   const masked = displayCatalanMaskedWord(card.masked);
   if (card.answer && question.includes(card.answer)) {
@@ -804,9 +828,11 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
   const keyboardComposing = useRef(false);
   const card = cards[index];
   const accent = isCatalanAccentCard(card);
+  const sentence = accentSentenceParts(card);
   const baseWord = accent ? catalanAccentBaseWord(card) : "";
   const baseLetters = chars(baseWord);
   const letters = baseLetters.map((letter, position) => letterEdits[position] || letter);
+  const editedWord = letters.join("");
   const hasLetterEdits = Object.values(letterEdits).some(Boolean);
   const keyboardReady = accent && !feedback && selectedLetter === null;
   const canAnswerWithoutAccent = keyboardReady && !placement && !hasLetterEdits;
@@ -890,9 +916,9 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
     let spelling = card.answer;
     let correct: boolean;
     if (accent) {
-      const typed = normalizeCatalanAnswer(letters.join(""));
+      const typed = normalizeCatalanAnswer(editedWord);
       correct = typed === normalizeCatalanAnswer(card.answer);
-      if (!correct) {
+      if (!correct && !sentence) {
         // The isolated word can have more than one spelling in the accent deck.
         const variant = accentCards.find((candidate) =>
           normalizeCatalanAnswer(catalanAccentBaseWord(candidate)) === normalizeCatalanAnswer(baseWord) &&
@@ -975,7 +1001,11 @@ function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd 
     >
       <button className="ghost-btn catalan-study-focus__end" type="button" onClick={() => end(false)}>End session</button>
       <div className="word-focus__stage">
-        {!accent ? <p className="catalan-study-focus__context" lang="ca">{displayCatalanPrompt(card)}</p> : null}
+        {sentence ? (
+          <p className="catalan-study-focus__context" lang="ca">
+            {sentence.before}<strong>{feedback?.spelling ?? editedWord}</strong>{sentence.after}
+          </p>
+        ) : !accent ? <p className="catalan-study-focus__context" lang="ca">{displayCatalanPrompt(card)}</p> : null}
         {keyboardReady ? (
           <input
             aria-label="Type a letter to place it in the word"

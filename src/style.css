@@ -1621,6 +1621,12 @@ body:has(.word-focus[open]) :is(.globalnav, .hero-banner, .site-credit, .word-me
   text-align: center;
 }
 
+.catalan-study-focus__context strong {
+  color: var(--fg-default);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
 .catalan-study-focus__keyboard-input {
   position: absolute;
   width: 1px;

@@ -93,30 +93,36 @@
 "6. Corregeix aquestes paraules, si cal","6. Corregeix aquestes paraules, si cal",ra_m,raïm,ï,1a82ca707213ca3c-92
 "6. Corregeix aquestes paraules, si cal","6. Corregeix aquestes paraules, si cal",aig_era,aigüera,ü,f74081f88fbfcebd-93
 "6. Corregeix aquestes paraules, si cal","6. Corregeix aquestes paraules, si cal",algu_s,algues,e,435e4e60f51de136-94
-3. Accent diacrític: parelles de paraules,sòl/sol,s_l,sòl,ò,3a87e2f2dd9867d5-95
-3. Accent diacrític: parelles de paraules,sòl/sol,s_l,sol,o,5326c467ae1c8484-96
-3. Accent diacrític: parelles de paraules,mà/ma,m_,mà,à,ed58faec87871825-97
-3. Accent diacrític: parelles de paraules,mà/ma,m_,ma,a,ba82a1e0b6c720af-98
-3. Accent diacrític: parelles de paraules,món/mon,m_n,món,ó,b75cc5f77cfbce7f-99
-3. Accent diacrític: parelles de paraules,món/mon,m_n,mon,o,934c1ef46b7ded3b-100
-3. Accent diacrític: parelles de paraules,sé/se,s_,sé,é,1646bf9abb39b3a0-101
-3. Accent diacrític: parelles de paraules,sé/se,s_,se,e,8425d856a8ad828d-102
-3. Accent diacrític: parelles de paraules,té/te,t_,té,é,c892076fd1ccca48-103
-3. Accent diacrític: parelles de paraules,té/te,t_,te,e,5ab357b6bbf09aa4-104
-3. Accent diacrític: parelles de paraules,vós/vos,v_s,vós,ó,5390ac2fbcc37c06-105
-3. Accent diacrític: parelles de paraules,vós/vos,v_s,vos,o,2f563d84c3a9ab3d-106
-3. Accent diacrític: parelles de paraules,és/es,_s,és,é,c2661efc5ebf6718-107
-3. Accent diacrític: parelles de paraules,és/es,_s,es,e,7197c9fff9e9a02d-108
-3. Accent diacrític: parelles de paraules,més/mes,m_s,més,é,7b2f2eabc16eec7a-109
-3. Accent diacrític: parelles de paraules,més/mes,m_s,mes,e,57851bb991643fe2-110
-3. Accent diacrític: parelles de paraules,què/que,qu_,què,è,37495e7ae94c3f9d-111
-3. Accent diacrític: parelles de paraules,què/que,qu_,que,e,119bd335cd2ff8ef-112
-3. Accent diacrític: parelles de paraules,són/son,s_n,són,ó,b199f6b1e863b5a4-113
-3. Accent diacrític: parelles de paraules,són/son,s_n,son,o,e42f51eb827adad7-114
-3. Accent diacrític: parelles de paraules,ús/us,_s,ús,ú,e2944e1908431c13-115
-3. Accent diacrític: parelles de paraules,ús/us,_s,us,u,bc9fad193acf0ac8-116
-3. Accent diacrític: parelles de paraules,bé/be,b_,bé,é,3979e86efdc44dfc-117
-3. Accent diacrític: parelles de paraules,bé/be,b_,be,e,1341028bbc56c573-118
+3. Accent diacrític: parelles de paraules,El {{word}} del bosc estava humit després de la pluja.,s_l,sòl,ò,3a87e2f2dd9867d5-95
+3. Accent diacrític: parelles de paraules,El {{word}} surt per l’est.,s_l,sol,o,5326c467ae1c8484-96
+3. Accent diacrític: parelles de paraules,Va aixecar la {{word}} per demanar la paraula.,m_,mà,à,ed58faec87871825-97
+3. Accent diacrític: parelles de paraules,Diumenge dinaré amb {{word}} mare.,m_,ma,a,ba82a1e0b6c720af-98
+3. Accent diacrític: parelles de paraules,La Nora vol fer la volta al {{word}} en bicicleta.,m_n,món,ó,b75cc5f77cfbce7f-99
+3. Accent diacrític: parelles de paraules,Ahir vaig anar al mercat amb {{word}} pare.,m_n,mon,o,934c1ef46b7ded3b-100
+3. Accent diacrític: parelles de paraules,Encara no {{word}} on he deixat el llibre.,s_,sé,é,1646bf9abb39b3a0-101
+3. Accent diacrític: parelles de paraules,"Al final del partit, cal dutxar-{{word}} al vestidor.",s_,se,e,8425d856a8ad828d-102
+3. Accent diacrític: parelles de paraules,El Pol {{word}} una bicicleta nova.,t_,té,é,c892076fd1ccca48-103
+3. Accent diacrític: parelles de paraules,La Júlia ha demanat un {{word}} amb llimona.,t_,te,e,5ab357b6bbf09aa4-104
+3. Accent diacrític: parelles de paraules,"Confio en {{word}}, senyora directora, per resoldre aquest problema.",v_s,vós,ó,5390ac2fbcc37c06-105
+3. Accent diacrític: parelles de paraules,Puc ajudar-{{word}} a portar les maletes.,v_s,vos,o,2f563d84c3a9ab3d-106
+3. Accent diacrític: parelles de paraules,La Júlia {{word}} la meva germana.,_s,és,é,c2661efc5ebf6718-107
+3. Accent diacrític: parelles de paraules,La Laia {{word}} renta les mans abans de dinar.,_s,es,e,7197c9fff9e9a02d-108
+3. Accent diacrític: parelles de paraules,Em cal {{word}} temps per acabar el dibuix.,m_s,més,é,7b2f2eabc16eec7a-109
+3. Accent diacrític: parelles de paraules,Vam llogar el pis durant un {{word}}.,m_s,mes,e,57851bb991643fe2-110
+3. Accent diacrític: parelles de paraules,Amb {{word}} has obert la capsa?,qu_,què,è,37495e7ae94c3f9d-111
+3. Accent diacrític: parelles de paraules,La mestra diu {{word}} demà hi haurà classe.,qu_,que,e,119bd335cd2ff8ef-112
+3. Accent diacrític: parelles de paraules,Les claus {{word}} dins el calaix.,s_n,són,ó,b199f6b1e863b5a4-113
+3. Accent diacrític: parelles de paraules,Després de dinar sempre tinc {{word}}.,s_n,son,o,e42f51eb827adad7-114
+3. Accent diacrític: parelles de paraules,La biblioteca permet l’{{word}} dels ordinadors de la sala.,_s,ús,ú,e2944e1908431c13-115
+3. Accent diacrític: parelles de paraules,Demà {{word}} enviaré les fotos de l’excursió.,_s,us,u,bc9fad193acf0ac8-116
+3. Accent diacrític: parelles de paraules,La reparació ha anat {{word}} i la porta ja tanca.,b_,bé,é,3979e86efdc44dfc-117
+3. Accent diacrític: parelles de paraules,El pastor va dur un {{word}} al corral.,b_,be,e,1341028bbc56c573-118
+3. Accent diacrític: parelles de paraules,Neptú era el {{word}} romà del mar.,d_u,déu,é,diacritic-deu-accent
+3. Accent diacrític: parelles de paraules,A la capsa hi ha {{word}} llapis.,d_u,deu,e,diacritic-deu-plain
+3. Accent diacrític: parelles de paraules,He trobat un {{word}} de gat a la jaqueta.,p_l,pèl,è,diacritic-pel-accent
+3. Accent diacrític: parelles de paraules,Hem passat {{word}} pont vell.,p_l,pel,e,diacritic-pel-plain
+3. Accent diacrític: parelles de paraules,"Quan li vaig proposar el viatge, em va dir que {{word}}.",s_,sí,í,diacritic-si-accent
+3. Accent diacrític: parelles de paraules,Vindré {{word}} deixa de ploure.,s_,si,i,diacritic-si-plain
 7. Posa accent o dièresi on calgui,Els teus veïnats venen tots els dies al mercat i venen fruita i arròs,ve_nats,veïnats,ï,ae7b991de7ddcd17-119
 7. Posa accent o dièresi on calgui,Els teus veïnats venen tots els dies al mercat i venen fruita i arròs,ven_n,venen,e,d84497715a96c6db-120
 7. Posa accent o dièresi on calgui,Els teus veïnats venen tots els dies al mercat i venen fruita i arròs,arr_s,arròs,ò,cc503bbd2f36e22e-121
