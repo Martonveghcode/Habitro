@@ -64,7 +64,7 @@ function WordSession({ session, onEnd }: { session: Session; onEnd: (completed: 
   return (
     <dialog
       aria-label={CATALAN_WORD_MEMORIZER_TITLE}
-      className="word-memorizer-focus"
+      className="word-focus word-memorizer-focus"
       lang="en"
       ref={dialogRef}
       onCancel={(event) => {
@@ -79,12 +79,12 @@ function WordSession({ session, onEnd }: { session: Session; onEnd: (completed: 
       }}
     >
       <div
-        className="word-memorizer-focus__stage"
+        className="word-focus__stage"
         onClick={(event) => {
           if (event.target === event.currentTarget) onEnd(false);
         }}
       >
-        <h1 aria-live="polite" className="word-memorizer-focus__word" lang="ca" ref={wordRef} tabIndex={-1}>
+        <h1 aria-live="polite" className="word-focus__word word-memorizer-focus__word" lang="ca" ref={wordRef} tabIndex={-1}>
           {manual ? <button type="button" onClick={advance}>{card.spelling}</button> : revealed ? card.spelling : card.displayed}
         </h1>
         {session.mode === "check" ? (

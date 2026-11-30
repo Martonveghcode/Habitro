@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { NumberInput } from "../components/NumberInput";
 import { PracticeControls } from "../components/PracticeControls";
-import { preserveAnswerFocus } from "../components/PracticeActions";
 
 type CatalanView = "study" | "library" | "import" | "prompt";
 type StudyMode = "Random" | "Weak" | "Fresh" | "Mistakes";
@@ -35,14 +34,18 @@ export interface CatalanCardStats {
   correct: number;
   incorrect: number;
   streak: number;
+  retry_attempts: number;
+  retry_correct: number;
   last_result: string;
   last_seen?: string;
+  last_missed?: string;
 }
 
 interface CatalanDailyEntry {
   attempts: number;
   correct: number;
   incorrect: number;
+  retry_attempts: number;
   words: Record<string, true>;
 }
 
@@ -53,8 +56,22 @@ export interface CatalanProgress {
 
 interface CatalanFeedback {
   correct: boolean;
-  userText: string;
-  selectedIndices: number[];
+  spelling: string;
+}
+
+interface CatalanSessionReview {
+  firstCorrect: boolean;
+  retries: number;
+  corrected: boolean;
+}
+
+interface CatalanSessionResult {
+  total: number;
+  reviewed: number;
+  firstCorrect: number;
+  retries: number;
+  corrected: number;
+  completed: boolean;
 }
 
 interface DeckSummary {
@@ -102,6 +119,7 @@ const BUILT_IN_DECKS: DeckManifestItem[] = [
 ];
 
 const ACCENT_DECK_NAME = BUILT_IN_DECKS[0]?.name ?? "";
+const HARD_WORD_RECOVERY_STREAK = 2;
 
 const PROMPT_TEMPLATE = `You will receive a Catalan presentation, slide export, or pasted lesson text that contains fill-in-the-gap vocabulary exercises and an answer key.
 
@@ -183,6 +201,8 @@ function blankStats(): CatalanCardStats {
     correct: 0,
     incorrect: 0,
     streak: 0,
+    retry_attempts: 0,
+    retry_correct: 0,
     last_result: "",
   };
 }
@@ -192,13 +212,18 @@ function coerceStats(value: unknown): CatalanCardStats {
     return blankStats();
   }
 
+  const lastResult = asString(value.last_result);
+  const lastSeen = asString(value.last_seen) || undefined;
   return {
     seen: Number(value.seen) || 0,
     correct: Number(value.correct) || 0,
     incorrect: Number(value.incorrect) || 0,
     streak: Number(value.streak) || 0,
-    last_result: asString(value.last_result),
-    last_seen: asString(value.last_seen) || undefined,
+    retry_attempts: Number(value.retry_attempts) || 0,
+    retry_correct: Number(value.retry_correct) || 0,
+    last_result: lastResult,
+    last_seen: lastSeen,
+    last_missed: asString(value.last_missed) || (lastResult === "incorrect" ? lastSeen : undefined),
   };
 }
 
@@ -228,6 +253,7 @@ function sanitizeProgress(value: unknown): CatalanProgress {
                   attempts: Number(daily.attempts) || 0,
                   correct: Number(daily.correct) || 0,
                   incorrect: Number(daily.incorrect) || 0,
+                  retry_attempts: Number(daily.retry_attempts) || 0,
                   words,
                 },
               ];
@@ -503,11 +529,16 @@ export function statsForCatalanCard(progress: CatalanProgress, card: CatalanCard
 }
 
 function isHard(stats: CatalanCardStats): boolean {
-  if (!stats.seen) {
-    return false;
-  }
-  const accuracy = stats.correct / stats.seen;
-  return stats.incorrect >= 2 || (stats.seen >= 2 && accuracy < 0.7);
+  return stats.incorrect > 0 && stats.streak < HARD_WORD_RECOVERY_STREAK;
+}
+
+function rankHardWords(cards: CatalanCard[], progress: CatalanProgress) {
+  return cards
+    .map((card) => ({ card, stats: statsForCatalanCard(progress, card) }))
+    .filter(({ stats }) => isHard(stats))
+    .sort(({ stats: a }, { stats: b }) =>
+      a.streak - b.streak || b.incorrect - a.incorrect || (b.last_missed ?? "").localeCompare(a.last_missed ?? ""),
+    );
 }
 
 function hardnessScore(stats: CatalanCardStats): number {
@@ -515,13 +546,8 @@ function hardnessScore(stats: CatalanCardStats): number {
     return 2.5;
   }
 
-  const accuracy = stats.correct / stats.seen;
-  return (
-    stats.incorrect * 2.2 +
-    (1 - accuracy) * 4 +
-    (stats.last_result === "incorrect" ? 1.2 : 0) +
-    Math.max(0, 2 - stats.streak) * 0.25
-  );
+  if (!isHard(stats)) return 1;
+  return 3 + (stats.incorrect / stats.seen) * 4 + Math.min(stats.incorrect, 5) * 0.5;
 }
 
 function shuffleCards(cards: CatalanCard[]): CatalanCard[] {
@@ -560,8 +586,8 @@ export function buildCatalanSessionRows(
   }
 
   if (mode === "Mistakes") {
-    const mistakes = rows.filter((card) => statsForCatalanCard(progress, card).incorrect > 0);
-    rows = weightedShuffle(mistakes.length ? mistakes : rows, progress);
+    const hardWords = rankHardWords(rows, progress);
+    rows = hardWords.length ? hardWords.map(({ card }) => card) : weightedShuffle(rows, progress);
   } else if (mode === "Weak") {
     rows = weightedShuffle(rows, progress);
   } else if (mode === "Fresh") {
@@ -664,31 +690,39 @@ export function displayCatalanPrompt(card: CatalanCard): string {
   return question.replace(/[_*]+/g, DISPLAY_GAP);
 }
 
-export function updateCatalanProgressWithAttempt(progress: CatalanProgress, card: CatalanCard, correct: boolean): CatalanProgress {
+export function updateCatalanProgressWithAttempt(progress: CatalanProgress, card: CatalanCard, correct: boolean, retry = false): CatalanProgress {
   const currentDeckProgress = deckProgress(progress, card.deckName);
-  const stats = {
-    ...blankStats(),
-    ...(currentDeckProgress[card.termId] ?? {}),
-  };
-  stats.seen += 1;
-  stats.correct += correct ? 1 : 0;
-  stats.incorrect += correct ? 0 : 1;
-  stats.streak = correct ? stats.streak + 1 : 0;
-  stats.last_result = correct ? "correct" : "incorrect";
-  stats.last_seen = new Date().toISOString();
+  const stats = statsForCatalanCard(progress, card);
+  const now = new Date();
+  if (retry) {
+    stats.retry_attempts += 1;
+    if (correct) stats.retry_correct += 1;
+  } else {
+    stats.seen += 1;
+    stats.correct += correct ? 1 : 0;
+    stats.incorrect += correct ? 0 : 1;
+    stats.streak = correct ? stats.streak + 1 : 0;
+    stats.last_result = correct ? "correct" : "incorrect";
+    stats.last_seen = now.toISOString();
+    if (!correct) stats.last_missed = stats.last_seen;
+  }
 
   const daily = { ...(progress.__daily ?? {}) };
-  const today = localDateKey();
+  const today = localDateKey(now);
   const todayEntry = daily[today]
     ? {
         ...daily[today],
         words: { ...daily[today].words },
       }
-    : { attempts: 0, correct: 0, incorrect: 0, words: {} };
+    : { attempts: 0, correct: 0, incorrect: 0, retry_attempts: 0, words: {} };
 
-  todayEntry.attempts += 1;
-  todayEntry.correct += correct ? 1 : 0;
-  todayEntry.incorrect += correct ? 0 : 1;
+  if (retry) {
+    todayEntry.retry_attempts += 1;
+  } else {
+    todayEntry.attempts += 1;
+    todayEntry.correct += correct ? 1 : 0;
+    todayEntry.incorrect += correct ? 0 : 1;
+  }
   todayEntry.words[`${card.deckName}::${card.termId}`] = true;
   daily[today] = todayEntry;
 
@@ -724,10 +758,6 @@ function summarizeDeck(deck: CatalanDeck, progress: CatalanProgress): DeckSummar
   };
 }
 
-function dailyWordCount(entry: CatalanDailyEntry | undefined): number {
-  return Object.keys(entry?.words || {}).length;
-}
-
 function ToggleChoice({
   active,
   children,
@@ -753,6 +783,213 @@ function ToggleChoice({
   );
 }
 
+function CatalanStudySession({ cards, answerMode, accentCards, onAttempt, onEnd }: {
+  cards: CatalanCard[];
+  answerMode: AnswerMode;
+  accentCards: CatalanCard[];
+  onAttempt: (card: CatalanCard, correct: boolean, retry: boolean) => void;
+  onEnd: (result: CatalanSessionResult) => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [reviews, setReviews] = useState<Record<number, CatalanSessionReview>>({});
+  const [feedback, setFeedback] = useState<CatalanFeedback | null>(null);
+  const [answerDraft, setAnswerDraft] = useState("");
+  const [selectedLetter, setSelectedLetter] = useState<number | null>(null);
+  const [letterEdits, setLetterEdits] = useState<Record<number, string>>({});
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const wordRef = useRef<HTMLHeadingElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const card = cards[index];
+  const accent = isCatalanAccentCard(card);
+  const baseWord = accent ? catalanAccentBaseWord(card) : "";
+  const baseLetters = chars(baseWord);
+  const letters = baseLetters.map((letter, position) => letterEdits[position] || letter);
+  const hasLetterEdits = Object.values(letterEdits).some(Boolean);
+  const canAnswerWithoutAccent = accent && selectedLetter === null && !hasLetterEdits;
+  const canCheck = accent
+    ? selectedLetter === null || Boolean(letterEdits[selectedLetter])
+    : Boolean(answerDraft.trim());
+  const questionWord = answerMode === "Full"
+    ? answerDraft.trim() || displayCatalanMaskedWord(card.masked)
+    : previewCatalanMaskedWord(card.masked, answerDraft);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!feedback && (accent ? selectedLetter !== null : !window.matchMedia("(pointer: coarse)").matches)) {
+      inputRef.current?.focus({ preventScroll: true });
+      inputRef.current?.select();
+    } else {
+      wordRef.current?.focus({ preventScroll: true });
+    }
+  }, [index, feedback, accent, selectedLetter]);
+
+  const end = (completed: boolean, recordedReviews = reviews) => {
+    const words = Object.values(recordedReviews);
+    onEnd({
+      total: cards.length,
+      reviewed: words.length,
+      firstCorrect: words.filter(({ firstCorrect }) => firstCorrect).length,
+      retries: words.reduce((total, word) => total + word.retries, 0),
+      corrected: words.filter(({ corrected }) => corrected).length,
+      completed,
+    });
+  };
+
+  const resetWord = () => {
+    setFeedback(null);
+    setAnswerDraft("");
+    setSelectedLetter(null);
+    setLetterEdits({});
+  };
+
+  const move = (nextIndex: number, recordedReviews = reviews) => {
+    if (nextIndex === cards.length) {
+      end(true, recordedReviews);
+    } else if (nextIndex >= 0 && nextIndex !== index) {
+      setIndex(nextIndex);
+      resetWord();
+    }
+  };
+
+  const check = (advanceIfCorrect = false) => {
+    if (feedback || !canCheck) return;
+    let spelling = card.answer;
+    let correct: boolean;
+    if (accent) {
+      const typed = normalizeCatalanAnswer(letters.join(""));
+      correct = typed === normalizeCatalanAnswer(card.answer);
+      if (!correct) {
+        // The isolated word can have more than one spelling in the accent deck.
+        const variant = accentCards.find((candidate) =>
+          normalizeCatalanAnswer(catalanAccentBaseWord(candidate)) === normalizeCatalanAnswer(baseWord) &&
+          normalizeCatalanAnswer(candidate.answer) === typed,
+        );
+        if (variant) {
+          spelling = variant.answer;
+          correct = true;
+        }
+      }
+    } else {
+      const expected = answerMode === "Gap" && card.missing ? card.missing : card.answer;
+      correct = normalizeCatalanAnswer(answerDraft) === normalizeCatalanAnswer(expected);
+    }
+    const previous = reviews[index];
+    const review = previous
+      ? {
+          ...previous,
+          retries: previous.retries + 1,
+          corrected: previous.corrected || (!previous.firstCorrect && correct),
+        }
+      : { firstCorrect: correct, retries: 0, corrected: false };
+    const recordedReviews = { ...reviews, [index]: review };
+    onAttempt(card, correct, Boolean(previous));
+    setReviews(recordedReviews);
+    if (advanceIfCorrect && correct) move(index + 1, recordedReviews);
+    else setFeedback({ correct, spelling });
+  };
+
+  return (
+    <dialog
+      aria-label="Catalan study session"
+      className="word-focus catalan-study-focus"
+      ref={dialogRef}
+      onCancel={(event) => {
+        event.preventDefault();
+        end(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+        const input = event.target instanceof HTMLInputElement ? event.target : null;
+        if (event.key === "Backspace" && !input?.value) {
+          event.preventDefault();
+          if (feedback && !feedback.correct) resetWord();
+          else move(index - 1);
+          return;
+        }
+        if (input) return;
+        const button = event.target instanceof HTMLButtonElement ? event.target : null;
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          move(index + (event.key === "ArrowRight" ? 1 : -1));
+        } else if (feedback && (event.key === " " || event.key === "Enter") && !button) {
+          event.preventDefault();
+          move(index + 1);
+        } else if (!feedback && canAnswerWithoutAccent && event.key === " " && (!button || button.type === "submit")) {
+          event.preventDefault();
+          check(true);
+        }
+      }}
+    >
+      <button className="ghost-btn catalan-study-focus__end" type="button" onClick={() => end(false)}>End session</button>
+      <div className="word-focus__stage">
+        {!accent ? <p className="catalan-study-focus__context" lang="ca">{displayCatalanPrompt(card)}</p> : null}
+        <h1 className="word-focus__word" lang="ca" ref={wordRef} tabIndex={-1}>
+          {feedback ? feedback.spelling : !accent ? questionWord : letters.map((letter, position) => (
+            /\p{L}/u.test(baseLetters[position]) ? (
+              <button
+                aria-label={`Edit letter ${letter}, position ${position + 1}`}
+                aria-pressed={selectedLetter === position}
+                className="catalan-study-focus__letter"
+                key={position}
+                type="button"
+                onClick={() => setSelectedLetter((current) => current === position ? null : position)}
+              >
+                {letter}
+              </button>
+            ) : letter
+          ))}
+        </h1>
+        <div className="catalan-study-focus__controls">
+          {feedback ? (
+            <>
+              <strong className={feedback.correct ? "result-ok" : "result-bad"} role="status">{feedback.correct ? "Correct" : "Incorrect"}</strong>
+              {!feedback.correct ? <button aria-keyshortcuts="Backspace" className="ghost-btn" type="button" onClick={resetWord}>Retry</button> : null}
+              <button aria-keyshortcuts="Space" className="ghost-btn" type="button" onClick={() => move(index + 1)}>
+                {index + 1 === cards.length ? "Finish" : "Next"}
+              </button>
+            </>
+          ) : (
+            <form className="catalan-study-focus__answer" onSubmit={(event) => { event.preventDefault(); check(); }}>
+              {!accent || selectedLetter !== null ? (
+                <input
+                  aria-label={accent ? "Replacement letter" : "Answer"}
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  enterKeyHint="go"
+                  lang="ca"
+                  maxLength={accent ? 1 : undefined}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (selectedLetter === null) setAnswerDraft(value);
+                    else setLetterEdits((current) => ({ ...current, [selectedLetter]: value.trim().normalize("NFC") }));
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && (event.nativeEvent.isComposing || event.repeat)) event.preventDefault();
+                  }}
+                  placeholder={accent ? "Letter" : "Your answer"}
+                  ref={inputRef}
+                  spellCheck={false}
+                  value={selectedLetter === null ? answerDraft : letterEdits[selectedLetter] || ""}
+                />
+              ) : null}
+              <button aria-keyshortcuts={canAnswerWithoutAccent ? "Space" : undefined} className="ghost-btn" disabled={!canCheck} type="submit">
+                {canAnswerWithoutAccent ? "No accent needed" : "Check"}
+              </button>
+              <button className="ghost-btn" type="button" onClick={() => move(index + 1)}>Skip</button>
+            </form>
+          )}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function CatalanPracticeApp({ active }: { active: boolean }) {
   const [view, setView] = useState<CatalanView>("study");
   const [builtInDecks, setBuiltInDecks] = useState<CatalanDeck[]>([]);
@@ -764,19 +1001,13 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
   const [studyMode, setStudyMode] = useState<StudyMode>("Random");
   const [answerMode, setAnswerMode] = useState<AnswerMode>("Gap");
   const [cardCount, setCardCount] = useState(25);
-  const [queue, setQueue] = useState<CatalanCard[]>([]);
-  const [queueIndex, setQueueIndex] = useState(0);
-  const [feedback, setFeedback] = useState<CatalanFeedback | null>(null);
-  const [answerDraft, setAnswerDraft] = useState("");
-  const [sessionLog, setSessionLog] = useState<boolean[]>([]);
-  const [reshuffleToken, setReshuffleToken] = useState(0);
-  const [accentSelection, setAccentSelection] = useState<number[]>([]);
+  const [sessionCards, setSessionCards] = useState<CatalanCard[] | null>(null);
+  const [sessionResult, setSessionResult] = useState<CatalanSessionResult | null>(null);
   const [libraryDeckName, setLibraryDeckName] = useState("");
   const [importName, setImportName] = useState("");
   const [importText, setImportText] = useState("");
   const [importMessage, setImportMessage] = useState("");
   const [importTone, setImportTone] = useState<"info" | "warn">("info");
-  const answerInputRef = useRef<HTMLInputElement | null>(null);
 
   const allDecks = useMemo(() => [...builtInDecks, ...importedDecks], [builtInDecks, importedDecks]);
   const allDeckNames = useMemo(() => allDecks.map((deck) => deck.name), [allDecks]);
@@ -788,11 +1019,6 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
     () => [...new Set(selectedCards.map((card) => card.section))].sort((a, b) => a.localeCompare(b)),
     [selectedCards],
   );
-  const currentCard = queue[queueIndex] ?? null;
-  const sectionSignature = availableSections.join("\u0000");
-  const deckSignature = allDecks.map((deck) => `${deck.name}:${deck.cards.length}`).join("\u0000");
-  const selectedDeckSignature = selectedDeckNames.join("\u0000");
-  const selectedSectionSignature = selectedSections.join("\u0000");
 
   useEffect(() => {
     let cancelled = false;
@@ -833,11 +1059,12 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
           return;
         }
         const seeded = sanitizeProgress(await response.json());
-        if (!cancelled && hasProgressEntries(seeded)) {
-          setProgress((current) => (hasProgressEntries(current) ? current : seeded));
+        if (cancelled || window.localStorage.getItem(PROGRESS_SEEDED_KEY) === "1") return;
+        if (hasProgressEntries(seeded) && !hasProgressEntries(loadStoredCatalanProgress())) {
+          saveStoredCatalanProgress(seeded);
         }
       } finally {
-        window.localStorage.setItem(PROGRESS_SEEDED_KEY, "1");
+        if (!cancelled) window.localStorage.setItem(PROGRESS_SEEDED_KEY, "1");
       }
     }
 
@@ -848,21 +1075,22 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
   }, [progress]);
 
   useEffect(() => {
-    saveStoredCatalanProgress(progress, false);
-  }, [progress]);
-
-  useEffect(() => {
     saveImportedCatalanDecks(importedDecks, false);
   }, [importedDecks]);
 
   useEffect(() => {
     const reloadProgress = () => setProgress(loadStoredCatalanProgress());
+    const syncProgress = (event: StorageEvent) => {
+      if (event.key === PROGRESS_STORAGE_KEY || event.key === null) reloadProgress();
+    };
     const reloadImportedDecks = () => setImportedDecks(loadImportedCatalanDecks());
     window.addEventListener(CATALAN_PROGRESS_UPDATED_EVENT, reloadProgress);
     window.addEventListener(CATALAN_DECKS_UPDATED_EVENT, reloadImportedDecks);
+    window.addEventListener("storage", syncProgress);
     return () => {
       window.removeEventListener(CATALAN_PROGRESS_UPDATED_EVENT, reloadProgress);
       window.removeEventListener(CATALAN_DECKS_UPDATED_EVENT, reloadImportedDecks);
+      window.removeEventListener("storage", syncProgress);
     };
   }, []);
 
@@ -879,138 +1107,22 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
 
   useEffect(() => {
     setSelectedSections((current) => current.filter((section) => availableSections.includes(section)));
-  }, [sectionSignature, availableSections]);
+  }, [availableSections]);
 
   useEffect(() => {
     setLibraryDeckName((current) => (allDeckNames.includes(current) ? current : allDeckNames[0] || ""));
   }, [allDeckNames]);
 
-  useEffect(() => {
-    const nextQueue = buildCatalanSessionRows(selectedCards, progress, studyMode, selectedSections, cardCount);
-    setQueue(nextQueue);
-    setQueueIndex(0);
-    setFeedback(null);
-    setAnswerDraft("");
-    setAccentSelection([]);
-    setSessionLog([]);
-  }, [
-    selectedDeckSignature,
-    selectedSectionSignature,
-    studyMode,
-    cardCount,
-    reshuffleToken,
-    deckSignature,
-    selectedCards,
-  ]);
-
-  useEffect(() => {
-    // Rebuilding a session must not interrupt edits to its settings.
-    if (document.activeElement?.closest(".catalan-controls")) return;
-    // Mobile browsers only open the keyboard following a deliberate tap. Keep
-    // that same input mounted and focused throughout check/next transitions.
-    if (active && view === "study" && !window.matchMedia("(pointer: coarse)").matches) {
-      answerInputRef.current?.focus({ preventScroll: true });
-    }
-  }, [active, view]);
-
-  const retainAnswerFocus = () => {
-    const input = answerInputRef.current;
-    if (document.activeElement === input || !window.matchMedia("(pointer: coarse)").matches) {
-      input?.focus({ preventScroll: true });
+  const startSession = (cards = buildCatalanSessionRows(selectedCards, progress, studyMode, selectedSections, cardCount)) => {
+    if (cards.length) {
+      setView("study");
+      setSessionResult(null);
+      setSessionCards(cards);
     }
   };
-
-  const nextCard = () => {
-    retainAnswerFocus();
-    setQueueIndex((current) => Math.min(current + 1, queue.length));
-    setFeedback(null);
-    setAnswerDraft("");
-    setAccentSelection([]);
-  };
-
-  const previousCard = () => {
-    retainAnswerFocus();
-    setQueueIndex((current) => Math.max(current - 1, 0));
-    setFeedback(null);
-    setAnswerDraft("");
-    setAccentSelection([]);
-  };
-
-  const submitAnswer = () => {
-    if (!currentCard) {
-      return;
-    }
-    if (feedback) {
-      nextCard();
-      return;
-    }
-    if (!isCatalanAccentCard(currentCard) && !answerDraft.trim()) {
-      return;
-    }
-
-    const selectedIndices = [...accentSelection].sort((a, b) => a - b);
-    const expected = answerMode === "Gap" && currentCard.missing ? currentCard.missing : currentCard.answer;
-    const correct = isCatalanAccentCard(currentCard)
-      ? expectedCatalanAccentIndices(currentCard).length === selectedIndices.length &&
-        expectedCatalanAccentIndices(currentCard).every((index, itemIndex) => index === selectedIndices[itemIndex]) &&
-        normalizeCatalanAnswer(answerDraft) === normalizeCatalanAnswer(expectedCatalanAccentInput(currentCard))
-      : normalizeCatalanAnswer(answerDraft) === normalizeCatalanAnswer(expected);
-
-    setProgress((current) => updateCatalanProgressWithAttempt(current, currentCard, correct));
-    setSessionLog((current) => [...current, correct]);
-    setFeedback({ correct, userText: answerDraft, selectedIndices });
-  };
-
-  useEffect(() => {
-    if (!active || view !== "study") {
-      return undefined;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof HTMLElement && target.closest(".catalan-controls, input, textarea, select, button, [contenteditable]")) {
-        return;
-      }
-      if (event.key === "ArrowLeft") {
-        event.preventDefault();
-        previousCard();
-      }
-      if (event.key === "ArrowRight") {
-        event.preventDefault();
-        nextCard();
-      }
-      if (event.code === "Space" || event.key === " ") {
-        event.preventDefault();
-        submitAnswer();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [active, view, currentCard, feedback, answerDraft, accentSelection, queue.length]);
-
-  const metrics = useMemo(() => {
-    const attempts = selectedCards.reduce((total, card) => total + statsForCatalanCard(progress, card).seen, 0);
-    const correct = selectedCards.reduce((total, card) => total + statsForCatalanCard(progress, card).correct, 0);
-    let streak = 0;
-    for (let index = sessionLog.length - 1; index >= 0; index -= 1) {
-      if (!sessionLog[index]) {
-        break;
-      }
-      streak += 1;
-    }
-    return {
-      words: selectedCards.length,
-      accuracy: attempts ? `${Math.round((correct / attempts) * 100)}%` : "-",
-      hard: selectedCards.filter((card) => isHard(statsForCatalanCard(progress, card))).length,
-      streak,
-    };
-  }, [progress, selectedCards, sessionLog]);
 
   const summaries = useMemo(() => allDecks.map((deck) => summarizeDeck(deck, progress)), [allDecks, progress]);
+  const hardWords = useMemo(() => rankHardWords(allDecks.flatMap((deck) => deck.cards), progress), [allDecks, progress]);
   const libraryDeck = allDecks.find((deck) => deck.name === libraryDeckName) ?? allDecks[0] ?? null;
   const libraryRows = libraryDeck
     ? libraryDeck.cards
@@ -1022,7 +1134,7 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
             accuracy: stats.seen ? Math.round((stats.correct / stats.seen) * 100) : 0,
           };
         })
-        .sort((a, b) => b.stats.incorrect - a.stats.incorrect || b.stats.seen - a.stats.seen)
+        .sort((a, b) => Number(isHard(b.stats)) - Number(isHard(a.stats)) || b.stats.incorrect - a.stats.incorrect || b.stats.seen - a.stats.seen)
     : [];
 
   const toggleDeck = (deckName: string) => {
@@ -1033,20 +1145,12 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
       }
       return activeDeck ? current.filter((name) => name !== deckName) : [...current, deckName];
     });
-    setReshuffleToken((current) => current + 1);
   };
 
   const toggleSection = (section: string) => {
     setSelectedSections((current) =>
       current.includes(section) ? current.filter((value) => value !== section) : [...current, section],
     );
-    setReshuffleToken((current) => current + 1);
-  };
-
-  const handleAnswerSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    retainAnswerFocus();
-    submitAnswer();
   };
 
   const handleFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
@@ -1072,7 +1176,6 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
       setImportMessage(`Imported ${cards.length} cards into ${deckName}.`);
       setImportTone("info");
       setView("study");
-      setReshuffleToken((current) => current + 1);
     } catch (error) {
       setImportMessage(error instanceof Error ? error.message : "Could not import CSV.");
       setImportTone("warn");
@@ -1080,23 +1183,17 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
   };
 
   const resetDeckProgress = (deckName: string) => {
-    setProgress((current) => {
-      const next = { ...current };
-      delete next[deckName];
-      return next;
-    });
-    setReshuffleToken((current) => current + 1);
+    const next = loadStoredCatalanProgress();
+    delete next[deckName];
+    saveStoredCatalanProgress(next);
   };
 
   const clearAllProgress = () => {
     if (!window.confirm("Clear all saved Catalan progress on this browser?")) {
       return;
     }
-    setProgress({});
-    if (typeof window !== "undefined") {
-      window.localStorage.removeItem(PROGRESS_SEEDED_KEY);
-    }
-    setReshuffleToken((current) => current + 1);
+    window.localStorage.setItem(PROGRESS_SEEDED_KEY, "1");
+    saveStoredCatalanProgress({});
   };
 
   const removeImportedDeck = (deckName: string) => {
@@ -1106,14 +1203,6 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
     setSelectedDeckNames((current) => current.filter((name) => name !== deckName));
     resetDeckProgress(deckName);
   };
-
-  const questionWord = currentCard
-    ? answerMode === "Full"
-      ? answerDraft.trim() || displayCatalanMaskedWord(currentCard.masked)
-      : previewCatalanMaskedWord(currentCard.masked, answerDraft)
-    : "";
-  const remaining = Math.max(queue.length - queueIndex, 0);
-  const progressWidth = queue.length ? `${Math.round((queueIndex / queue.length) * 100)}%` : "0%";
 
   return (
     <section className={cx("workspace catalan-workspace", !active && "hidden-workspace")}>
@@ -1215,150 +1304,50 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
               </div>
             </div>
 
-            <button className="primary-btn" type="button" onClick={() => setReshuffleToken((current) => current + 1)}>
-              Reshuffle
-            </button>
           </PracticeControls>
 
           <div className="panel practice-panel catalan-practice-panel">
-            <section className="catalan-metrics" aria-label="Catalan study metrics">
-              <article>
-                <span>Words</span>
-                <strong>{metrics.words}</strong>
-              </article>
-              <article>
-                <span>Accuracy</span>
-                <strong>{metrics.accuracy}</strong>
-              </article>
-              <article>
-                <span>Hard words</span>
-                <strong>{metrics.hard}</strong>
-              </article>
-              <article>
-                <span>Session streak</span>
-                <strong>{metrics.streak}</strong>
-              </article>
-            </section>
-
-            <div className="catalan-progress-row">
-              <span>{remaining} remaining</span>
-              <span>
-                Left / Right to move
-                <span className="catalan-hotkey-divider" />
-                Spacebar to check
-              </span>
-            </div>
-            <div className="catalan-progress">
-              <span style={{ width: progressWidth }} />
-            </div>
-
-            {!currentCard ? (
-              <div className="empty-state">
-                <h3>{allDecks.length ? "Session complete." : "No Catalan decks loaded."}</h3>
-              </div>
-            ) : (
+            {sessionResult ? (
               <>
-                <section className="catalan-question-card">
-                  {displayCatalanPrompt(currentCard) !== currentCard.section ? <div className="question-section">{currentCard.section}</div> : null}
-                  <div className="question-prompt">{displayCatalanPrompt(currentCard)}</div>
-                  {isCatalanAccentCard(currentCard) ? (
-                    <div className="catalan-accent-word" onMouseDown={preserveAnswerFocus}>
-                      {chars(catalanAccentBaseWord(currentCard)).map((letter, index) => {
-                        const selected = accentSelection.includes(index);
-                        return (
-                          <button
-                            key={`${letter}-${index}`}
-                            aria-pressed={selected}
-                            className={cx("catalan-accent-letter", selected && "selected")}
-                            disabled={Boolean(feedback)}
-                            type="button"
-                            onClick={() => {
-                              setAccentSelection((current) =>
-                                current.includes(index)
-                                  ? current.filter((item) => item !== index)
-                                  : [...current, index].sort((a, b) => a - b),
-                              );
-                            }}
-                          >
-                            {letter}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="question-word">{questionWord}</div>
-                  )}
+                <h2>{sessionResult.completed ? "Session complete." : "Session ended."}</h2>
+                <section className="catalan-metrics" aria-label="Catalan session results">
+                  <article><span>Reviewed</span><strong>{sessionResult.reviewed}</strong></article>
+                  <article><span>First-try correct</span><strong>{sessionResult.firstCorrect}</strong></article>
+                  <article>
+                    <span>Corrected on retry</span>
+                    <strong>{sessionResult.corrected}</strong>
+                    <small>{sessionResult.retries} {sessionResult.retries === 1 ? "retry attempt" : "retry attempts"}</small>
+                  </article>
+                  <article>
+                    <span>First-try accuracy</span>
+                    <strong>{sessionResult.reviewed ? `${Math.round((sessionResult.firstCorrect / sessionResult.reviewed) * 100)}%` : "—"}</strong>
+                  </article>
                 </section>
-
-                <form className="catalan-answer-row" onSubmit={handleAnswerSubmit}>
-                  <input
-                    ref={answerInputRef}
-                    aria-label="Answer"
-                    aria-describedby="catalan-answer-hint"
-                    autoCapitalize="none"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    enterKeyHint="go"
-                    spellCheck={false}
-                    placeholder={feedback ? "Enter → next word" : "Your answer"}
-                    value={feedback ? "" : answerDraft}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && (event.nativeEvent.isComposing || event.repeat)) {
-                        event.preventDefault();
-                      }
-                    }}
-                    onChange={(event) => {
-                      // A new keystroke can start the next answer without a tap.
-                      if (feedback) nextCard();
-                      setAnswerDraft(event.target.value);
-                    }}
-                  />
-                  <div className="actions" onMouseDown={preserveAnswerFocus}>
-                    <button className="primary-btn catalan-check-btn" type="submit">
-                      {feedback ? queueIndex + 1 === queue.length ? "Finish" : "Next" : "Check"}
-                    </button>
-                    <button className="ghost-btn" disabled={queueIndex <= 0} type="button" onClick={previousCard}>
-                      Previous
-                    </button>
-                    {!feedback ? <button className="ghost-btn" type="button" onClick={nextCard}>Skip</button> : null}
-                  </div>
-                </form>
-
-                <p className="catalan-answer-hint" id="catalan-answer-hint">Enter to check · Enter again for next</p>
-                <div className="catalan-feedback-slot" role="status" aria-live="polite" aria-atomic="true">
-                {feedback ? (
-                  <section className={cx("catalan-feedback", feedback.correct ? "success" : "danger")}>
-                    <div className="catalan-feedback__summary">
-                      <strong>{feedback.correct ? "Correct" : "Incorrect"}</strong>
-                      <span>{currentCard.answer}</span>
-                    </div>
-                    <div className="catalan-feedback__expected">
-                      Expected:{" "}
-                      {isCatalanAccentCard(currentCard)
-                        ? expectedCatalanAccentInput(currentCard) || "no accent"
-                        : answerMode === "Gap" && currentCard.missing
-                          ? currentCard.missing
-                          : currentCard.answer}
-                    </div>
-                    <details>
-                    <summary>Answer details</summary>
-                    {isCatalanAccentCard(currentCard) ? (
-                      <div>
-                        Clicked:{" "}
-                        {feedback.selectedIndices.length
-                          ? feedback.selectedIndices.map((index) => chars(catalanAccentBaseWord(currentCard))[index]).join(", ")
-                          : "none"}
-                      </div>
-                    ) : null}
-                    <div>You typed: {feedback.userText || "-"}</div>
-                    </details>
-                  </section>
-                ) : null}
-                </div>
+                <div className="catalan-progress-row">{sessionResult.reviewed} of {sessionResult.total} words reviewed</div>
+                <progress className="catalan-progress" aria-label="Words reviewed" max={sessionResult.total} value={sessionResult.reviewed} />
               </>
-            )}
+            ) : null}
+            <button className="primary-btn catalan-start-btn" disabled={!selectedCards.length} type="button" onClick={() => startSession()}>
+              {sessionResult ? "Start another session" : "Start session"}
+            </button>
           </div>
         </div>
+      ) : null}
+
+      {active && view === "study" && sessionCards ? (
+        <CatalanStudySession
+          cards={sessionCards}
+          answerMode={answerMode}
+          accentCards={builtInDecks.find((deck) => deck.name === ACCENT_DECK_NAME)?.cards ?? []}
+          onAttempt={(card, correct, retry) => {
+            const current = loadStoredCatalanProgress();
+            saveStoredCatalanProgress(updateCatalanProgressWithAttempt(current, card, correct, retry));
+          }}
+          onEnd={(result) => {
+            setSessionCards(null);
+            setSessionResult(result);
+          }}
+        />
       ) : null}
 
       {view === "library" ? (
@@ -1374,7 +1363,7 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                 detail: "coverage",
               },
               {
-                label: "Total attempts",
+                label: "First attempts",
                 value: summaries.reduce((total, item) => total + item.attempts, 0),
                 detail: `${summaries.reduce((total, item) => total + item.correct, 0)} correct / ${summaries.reduce(
                   (total, item) => total + item.incorrect,
@@ -1382,7 +1371,7 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                 )} missed`,
               },
               {
-                label: "Accuracy",
+                label: "First-try accuracy",
                 value: summaries.reduce((total, item) => total + item.attempts, 0)
                   ? `${Math.round(
                       (summaries.reduce((total, item) => total + item.correct, 0) /
@@ -1394,8 +1383,8 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
               },
               {
                 label: "Hard words",
-                value: summaries.reduce((total, item) => total + item.hard, 0),
-                detail: "marked by mistakes",
+                value: hardWords.length,
+                detail: "need review",
               },
             ].map((item) => (
               <article className="library-stat" key={item.label}>
@@ -1406,12 +1395,49 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
             ))}
           </section>
 
+          <section className="catalan-detail catalan-hard-words" aria-labelledby="catalan-hard-words-heading">
+            <header className="row-between">
+              <div>
+                <h2 id="catalan-hard-words-heading">Hard words</h2>
+                <p className="muted-line">A miss adds a word here. Get it right on the first try in {HARD_WORD_RECOVERY_STREAK} consecutive reviews to remove it.</p>
+              </div>
+              {hardWords.length ? (
+                <button className="ghost-btn" type="button" onClick={() => startSession(hardWords.slice(0, cardCount).map(({ card }) => card))}>
+                  Review hard words
+                </button>
+              ) : null}
+            </header>
+            {hardWords.length ? (
+              <div className="table-shell">
+                <table aria-label="Hard words by review priority">
+                  <thead>
+                    <tr><th>Word</th><th>Deck</th><th>First-try misses</th><th>Last missed</th><th>Recovery</th></tr>
+                  </thead>
+                  <tbody>
+                    {hardWords.map(({ card, stats }) => {
+                      const lastMissed = Date.parse(stats.last_missed ?? "");
+                      return (
+                        <tr key={`${card.deckName}-${card.termId}`}>
+                          <th scope="row" lang="ca">{card.answer}</th>
+                          <td lang="ca">{card.deckName}</td>
+                          <td>{stats.incorrect}</td>
+                          <td>{Number.isFinite(lastMissed) ? new Date(lastMissed).toLocaleDateString() : "—"}</td>
+                          <td>{stats.streak}/{HARD_WORD_RECOVERY_STREAK} first-try successes</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="chart-empty">No hard words to review.</p>}
+          </section>
+
           <DailyStudyChart progress={progress} />
 
           <section className="catalan-chart">
             <div className="chart-header">
               <h2>Deck progress</h2>
-              <span>coverage and accuracy</span>
+              <span>coverage and first-try accuracy</span>
             </div>
             {summaries.some((item) => item.attempts > 0) ? (
               summaries.map((item) => (
@@ -1419,7 +1445,7 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                   <div className="chart-label">
                     <strong>{item.deck.name}</strong>
                     <small>
-                      {item.studied}/{item.deck.cards.length} words / {item.attempts} attempts
+                      {item.studied}/{item.deck.cards.length} words / {item.attempts} first attempts
                     </small>
                   </div>
                   <div className="chart-track" aria-label={`${item.deck.name} coverage ${item.coverage}%`}>
@@ -1442,7 +1468,7 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                 <p>
                   {item.studied}/{item.deck.cards.length} studied
                 </p>
-                <p>{item.attempts ? `${item.accuracy}%` : "-"} accuracy</p>
+                <p>{item.attempts ? `${item.accuracy}%` : "-"} first-try accuracy</p>
                 <p>{item.hard} hard words</p>
                 <div className="button-row">
                   <button
@@ -1451,7 +1477,6 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                     onClick={() => {
                       setSelectedDeckNames([item.deck.name]);
                       setView("study");
-                      setReshuffleToken((current) => current + 1);
                     }}
                   >
                     Study
@@ -1494,10 +1519,10 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                   <tr>
                     <th>Word</th>
                     <th>Missing</th>
-                    <th>Seen</th>
-                    <th>Correct</th>
-                    <th>Incorrect</th>
-                    <th>Accuracy</th>
+                    <th>First attempts</th>
+                    <th>First-try misses</th>
+                    <th>First-try accuracy</th>
+                    <th>Retries correct</th>
                     <th>Section</th>
                   </tr>
                 </thead>
@@ -1507,9 +1532,9 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
                       <td>{card.answer}</td>
                       <td>{card.missing || "-"}</td>
                       <td>{stats.seen}</td>
-                      <td>{stats.correct}</td>
                       <td>{stats.incorrect}</td>
                       <td>{stats.seen ? `${accuracy}%` : "-"}</td>
+                      <td>{stats.retry_attempts ? `${stats.retry_correct}/${stats.retry_attempts}` : "—"}</td>
                       <td>{card.section}</td>
                     </tr>
                   ))}
@@ -1584,25 +1609,28 @@ export function CatalanPracticeApp({ active }: { active: boolean }) {
 function DailyStudyChart({ progress }: { progress: CatalanProgress }) {
   const days = recentDateKeys(14).map((key) => {
     const entry = progress.__daily?.[key];
-    const attempts = Number(entry?.attempts) || 0;
-    const correct = Number(entry?.correct) || 0;
+    const attempts = entry?.attempts ?? 0;
+    const correct = entry?.correct ?? 0;
+    const retries = entry?.retry_attempts ?? 0;
     return {
       key,
       attempts,
       correct,
-      words: dailyWordCount(entry),
-      accuracy: attempts ? Math.round((correct / attempts) * 100) : 0,
+      retries,
+      activity: attempts + retries,
+      words: Object.keys(entry?.words ?? {}),
     };
   });
-  const maxAttempts = Math.max(1, ...days.map((day) => day.attempts));
+  const maxActivity = Math.max(1, ...days.map((day) => day.activity));
   const totals = days.reduce(
     (summary, day) => ({
       attempts: summary.attempts + day.attempts,
       correct: summary.correct + day.correct,
-      words: summary.words + day.words,
+      retries: summary.retries + day.retries,
     }),
-    { attempts: 0, correct: 0, words: 0 },
+    { attempts: 0, correct: 0, retries: 0 },
   );
+  const uniqueWords = new Set(days.flatMap((day) => day.words)).size;
   const accuracy = totals.attempts ? Math.round((totals.correct / totals.attempts) * 100) : 0;
 
   return (
@@ -1614,33 +1642,35 @@ function DailyStudyChart({ progress }: { progress: CatalanProgress }) {
       <div className="catalan-daily-summary">
         <div>
           <strong>{totals.attempts}</strong>
-          <span>attempts</span>
+          <span>first attempts</span>
         </div>
         <div>
-          <strong>{totals.words}</strong>
-          <span>words touched</span>
+          <strong>{totals.retries}</strong>
+          <span>retry attempts</span>
+        </div>
+        <div>
+          <strong>{uniqueWords}</strong>
+          <span>distinct words reviewed</span>
         </div>
         <div>
           <strong>{totals.attempts ? `${accuracy}%` : "-"}</strong>
-          <span>accuracy</span>
+          <span>first-try accuracy</span>
         </div>
       </div>
-      {totals.attempts ? (
+      {totals.attempts + totals.retries > 0 ? (
         <div className="catalan-daily-bars">
           {days.map((day) => {
-            const height = day.attempts ? Math.max(8, Math.round((day.attempts / maxAttempts) * 100)) : 0;
+            const height = day.activity ? Math.max(8, Math.round((day.activity / maxActivity) * 100)) : 0;
             return (
               <div
                 className="catalan-daily-day"
                 key={day.key}
-                title={`${day.key}: ${day.attempts} attempts, ${day.words} words, ${
-                  day.attempts ? `${day.accuracy}% accuracy` : "no accuracy"
-                }`}
+                title={`${day.key}: ${day.correct} of ${day.attempts} first attempts correct, ${day.retries} retries, ${day.words.length} words`}
               >
                 <div className="catalan-daily-bar-wrap">
                   <span className="catalan-daily-bar" style={{ height: `${height}%` }} />
                 </div>
-                <strong>{day.attempts}</strong>
+                <strong>{day.activity}</strong>
                 <small>{formatDayLabel(day.key)}</small>
               </div>
             );

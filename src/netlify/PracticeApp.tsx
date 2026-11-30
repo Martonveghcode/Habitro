@@ -152,6 +152,7 @@ interface SectionMeta {
 
 const SECTION_ORDER: SectionName[] = ["se", "perifrasis", "morfologia", "sintaxis", "derivative", "catalan", "memorizer", "philosophy", "presentations", "physics"];
 const MEMORIZER_HASH = "#catalan-word-memorizer";
+const CATALAN_HASH = "#catalan";
 
 const SECTION_PAGE_ORDER: SectionPageName[] = ["practice", "history"];
 
@@ -2666,6 +2667,7 @@ export function NetlifyPracticeApp() {
   };
   const [activeSection, setActiveSection] = useState<SectionName>(() => {
     if (window.location.hash === MEMORIZER_HASH) return "memorizer";
+    if (window.location.hash === CATALAN_HASH) return "catalan";
     if (window.location.hash === "#catalan-presentations") return "presentations";
     if (window.location.hash === "#physics-revision") return "physics";
     return "se";
@@ -2695,11 +2697,11 @@ export function NetlifyPracticeApp() {
   }, [activeSection, globalPage]);
 
   useEffect(() => {
-    const onMemorizer = !globalPage && activeSection === "memorizer";
+    const studyHash = globalPage ? "" : activeSection === "memorizer" ? MEMORIZER_HASH : activeSection === "catalan" ? CATALAN_HASH : "";
     const location = window.location;
-    if (onMemorizer && location.hash !== MEMORIZER_HASH) {
-      window.history.replaceState(window.history.state, "", MEMORIZER_HASH);
-    } else if (!onMemorizer && location.hash === MEMORIZER_HASH) {
+    if (studyHash && location.hash !== studyHash) {
+      window.history.replaceState(window.history.state, "", studyHash);
+    } else if (!studyHash && (location.hash === MEMORIZER_HASH || location.hash === CATALAN_HASH)) {
       window.history.replaceState(window.history.state, "", location.pathname + location.search);
     }
   }, [activeSection, globalPage]);
